@@ -1,0 +1,42 @@
+name: Author identity
+
+# Blocks commits written under a corporate (Guesty) identity from entering this private repository.
+# Checks only the commits a PR or a push adds, not the old history.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: ['**']
+
+permissions:
+  contents: read
+
+jobs:
+  author-identity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check commit authors
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "pull_request" ]; then
+            args=("$BASE_SHA..$HEAD_SHA")
+          elif [ "$BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            args=("$BEFORE..$AFTER")
+          else
+            # New branch or forced push: only commits that no other branch already has.
+            mapfile -t others < <(git for-each-ref --format='%(refname)' refs/remotes/origin | grep -vFx -e "refs/remotes/origin/$BRANCH" -e "refs/remotes/origin/HEAD" || true)
+            args=("$AFTER" --not "${others[@]}")
+          fi
+          bash .github/scripts/check-author-identity.sh "${args[@]}"
